@@ -1,0 +1,239 @@
+\documentclass{article}
+
+
+\usepackage{arxiv}
+\fancyhead[R]{Preliminary Report -- \today}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage[numbers,sort]{natbib} % \citep, \citet with numbered references
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{graphicx}
+\usepackage{float}          % [H] table placement
+\graphicspath{ {./images/} }
+
+
+\title{Evaluating AUC-Oriented Training for Imbalanced Melanoma Classification: A Preliminary Study Plan}
+
+
+\author{
+ Kade Mertins \\
+  Department of Computer Science and Engineering\\
+  Texas A\&M University\\
+  College Station, TX 77840 \\
+  \texttt{kademertins@tamu.edu} }
+
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Binary classifiers are usually trained with cross-entropy and judged by accuracy, but under severe class imbalance accuracy can be deeply misleading. In the SIIM-ISIC 2020 melanoma dataset, only 1.76\% of skin lesions are malignant, so a model that labels every lesion benign is about 98\% accurate while detecting no cancers. Ranking-based metrics, namely the area under the ROC curve (AUROC) and the area under the precision--recall curve (AUPRC), are better suited to this setting, and the LibAUC library makes it possible to train a model on a surrogate for AUROC directly. This preliminary report proposes a controlled comparison between standard binary cross-entropy (BCE) training and AUC-margin (AUCM) training with LibAUC for melanoma detection. It describes the dataset, a patient-level split that prevents data leakage, and an experimental design that separates the effect of the AUC loss from the effect of oversampling melanoma images. Evaluation uses AUROC and AUPRC as primary metrics, adds partial AUROC at low false-positive rates, and estimates uncertainty with patient-level bootstrap confidence intervals. The success criterion is fixed before any training. The report ends with current progress and next steps toward a thesis on deep AUC maximization for imbalanced medical image classification.
+\end{abstract}
+
+
+\section{Introduction}
+Melanoma is a serious form of skin cancer: in the United States alone, about 112{,}000 new cases and 8{,}510 deaths are expected in 2026 \citep{acs_melanoma}. Machine learning models trained on dermoscopic images have shown promise for screening skin lesions \citep{esteva2017dermatologist}, but they face a fundamental obstacle: clinical datasets are often severely imbalanced. In the SIIM-ISIC 2020 melanoma dataset, only about 1.8\% of lesions are malignant \citep{rotemberg2021patient}. Under such imbalance, accuracy becomes misleading: a model that labels every lesion benign would be roughly 98\% accurate while detecting no cancers at all.
+
+This imbalance also exposes a weakness in how models are typically trained. The standard objective, binary cross-entropy (BCE), scores each example independently, so its loss is dominated by the abundant benign cases rather than by the rare malignant ones that matter most. Metrics such as the area under the ROC curve (AUROC) and the area under the precision--recall curve (AUPRC) are better suited to this setting: AUROC measures how well a model ranks malignant lesions above benign ones across all decision thresholds, while AUPRC reflects how reliably it identifies the rare positive class.
+
+This creates a mismatch: models are evaluated with AUC-based metrics but trained with BCE. AUROC cannot be optimized directly with standard gradient-based training. It depends only on the relative ordering of predictions, so a small change to the model's scores usually leaves the ordering, and therefore AUROC, unchanged. AUROC changes only in discrete jumps and provides no useful gradient. It is also defined over every malignant--benign pair, about 19 million pairs for this dataset. LibAUC, a library developed for deep AUC maximization, addresses this with differentiable surrogate losses and efficient stochastic optimization methods \citep{yuan2021large, yuan2023libauc}.
+
+This leads to the central question of my research: does directly optimizing an AUC-based objective with LibAUC improve malignant-lesion detection compared with conventional BCE training? This preliminary report establishes the groundwork for answering that question. Section~\ref{sec:dataset} describes the dataset, Section~\ref{sec:method} presents the proposed methodology, and Section~\ref{sec:status} summarizes current progress, limitations, and next steps.
+
+
+\section{Dataset}
+\label{sec:dataset}
+
+This study uses the SIIM-ISIC 2020 Melanoma Classification dataset, released through
+Kaggle~\citep{siim_isic_2020, rotemberg2021patient}. Each image is a dermoscopic photo of a single skin lesion,
+accompanied by metadata including a patient identifier, sex, approximate age, anatomical
+site of the lesion, a detailed diagnosis (training set only), and a binary target
+indicating whether the lesion is malignant (melanoma) or benign.
+
+The dataset is severely imbalanced: of the 33,126 training images, only 584 (1.76\%)
+are malignant (Table~\ref{tab:class_dist}). Under this imbalance, a model that labels
+every lesion benign achieves 98.24\% accuracy while detecting no melanomas, so accuracy
+is not a meaningful measure of performance. This makes the dataset well suited to
+testing AUC-oriented training, which optimizes how well the model ranks malignant
+lesions above benign ones rather than how many images it labels correctly. Melanoma
+detection also has direct clinical relevance, since missed melanomas carry serious
+consequences. Most benign images (81.9\% of the dataset) carry a diagnosis of
+``unknown'', with nevi making up most of the remainder; this study therefore uses
+only the binary benign/malignant target.
+
+\begin{table}[H]
+  \centering
+  \caption{Class distribution of the SIIM-ISIC 2020 training set.}
+  \label{tab:class_dist}
+  \begin{tabular}{lrr}
+    \toprule
+    Class & Images & Percent \\
+    \midrule
+    Benign    & 32,542 & 98.24\% \\
+    Malignant &    584 &  1.76\% \\
+    \midrule
+    Total     & 33,126 & 100\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Patient-level split.}
+Because labels for Kaggle's official test set are not public, all training, validation,
+and test data are drawn from the labeled training set. The dataset contains 33,126
+images from 2,056 patients, with every patient contributing at least two images
+(median 12, maximum 115). If images were split at random, images from the same patient
+could appear in both the training and test sets. Images from one patient share
+features unrelated to malignancy, such as skin tone, imaging conditions, and in some
+cases the same lesion photographed more than once. A model could exploit these features
+to recognize the patient rather than the disease, inflating test performance. To
+prevent this leakage, the data are split at the patient level, so that every patient
+appears in only one of the training, validation, or test sets.
+
+Grouping by patient alone does not balance the classes, because labels are assigned
+per image rather than per patient: the 584 melanomas come from only 428 patients, and
+427 of those patients also have benign images. A purely patient-grouped split could
+therefore leave the sets with very different numbers of melanomas. The split is
+therefore also stratified by label (using \texttt{StratifiedGroupKFold} on
+\texttt{patient\_id}), keeping the malignant rate approximately equal across sets.
+
+
+\section{Proposed Methodology}
+\label{sec:method}
+
+\paragraph{Data split.}
+Following Section~\ref{sec:dataset}, the 33{,}126 labeled images are divided into training, validation, and test sets (approximately 70/15/15) with \texttt{StratifiedGroupKFold}, grouped on \texttt{patient\_id} and stratified by image label. No patient appears in more than one set, and each set keeps the roughly 1.8\% melanoma rate. The split is generated once with a fixed seed, saved to disk, and reused by every method. Image, melanoma, and patient counts are reported for each split.
+
+\paragraph{Model and preprocessing.}
+All conditions use DenseNet121 \citep{huang2017densely} initialized with ImageNet weights, with the classifier replaced by a single output that scores how likely a lesion is to be melanoma. Images are resized to $224 \times 224$ and normalized, and training uses the same random flips, rotations, and color jitter in every condition.
+
+\paragraph{Baseline: cross-entropy training.}
+The baseline is trained with binary cross-entropy (BCE) using the Adam optimizer. BCE scores each image independently. When 98\% of images are benign, most of the training signal comes from easy benign cases, and the rare melanomas contribute little to each update.
+
+\paragraph{AUC-oriented training with LibAUC.}
+LibAUC \citep{yuan2023libauc} provides loss functions and optimizers that target ranking metrics directly. This study uses the AUC-margin (AUCM) loss \citep{yuan2021large}. Instead of scoring each image separately, AUCM pushes the scores of melanoma images above those of benign images by a margin. This is a trainable substitute for AUROC, the probability that a randomly chosen melanoma outranks a randomly chosen benign lesion. AUCM is optimized with PESG, an optimizer designed for its min--max form. Following Yuan et al.~\citep{yuan2021large}, AUCM training fine-tunes a network first trained with cross-entropy, rather than starting from ImageNet weights alone.
+
+\paragraph{Batch composition.}
+At a 1.76\% melanoma rate, a random batch of 32 images contains fewer than one melanoma on average, and many batches contain none. Those batches have no melanoma--benign pairs, so a pairwise AUC loss gets no ranking signal from them. LibAUC's \texttt{DualSampler} therefore guarantees that a fixed fraction $r$ of each batch is melanoma, drawn by oversampling the positive class. Oversampling changes what the model sees, so any gain could come from the sampler rather than the loss. To separate these effects, BCE is also trained with the same sampler (Table~\ref{tab:conditions}).
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & BCE & BCE + sampler & LibAUC \\
+\midrule
+Loss & BCE & BCE & AUCM \\
+Optimizer & Adam & Adam & PESG \\
+Batch sampling & random & \texttt{DualSampler} ($r$) & \texttt{DualSampler} ($r$) \\
+Initialization & \multicolumn{3}{c}{shared CE-pretrained DenseNet121 checkpoint} \\
+Input, augmentation & \multicolumn{3}{c}{identical} \\
+Training length & \multicolumn{3}{c}{same number of iterations} \\
+Seeds & \multicolumn{3}{c}{3 per condition (same data split)} \\
+\bottomrule
+\end{tabular}
+\caption{Experimental conditions. Only the loss, optimizer, and batch sampling differ.}
+\label{tab:conditions}
+\end{table}
+
+\paragraph{Controls.}
+All three conditions start from the same cross-entropy-pretrained checkpoint and train for the same number of iterations (iterations, not epochs, since oversampling changes the length of an epoch). For the same reason, schedules usually set in epochs, such as PESG's learning-rate decay and reference-point updates, are set in iterations. Each method receives the same hyperparameter tuning budget on the validation set. Each condition is run with three training seeds on the fixed split, and results are reported as mean $\pm$ standard deviation.
+
+\paragraph{Evaluation.}
+For each run, the checkpoint with the highest validation AUROC is selected, and the test set is evaluated once. The primary metrics are AUROC and AUPRC. AUPRC is included because its random baseline equals the melanoma prevalence (about 0.018), which makes it more sensitive to false positives among the many benign cases. Secondary metrics are partial AUROC for false-positive rates up to 0.1 (standardized so that 0.5 corresponds to random ranking), and sensitivity, specificity, precision, and F1 at the highest threshold that reaches 90\% sensitivity on the validation set. The test set contains only about 90 melanomas, so 95\% confidence intervals are estimated by bootstrap resampling of \emph{patients}. Differences between methods are assessed with a paired bootstrap, which recomputes both methods' metrics on the same resampled patients. Before any training, the success criterion is fixed: LibAUC counts as an improvement only if its mean test AUROC exceeds both BCE conditions without a loss in AUPRC. If the 95\% interval for a difference includes zero, the result is reported as inconclusive.
+
+\paragraph{Implementation.}
+Experiments are implemented in PyTorch with LibAUC and run on Texas A\&M's Grace HPRC cluster using Slurm batch jobs.
+
+
+\section{Current Status and Next Steps}
+\label{sec:status}
+
+\paragraph{Progress.}
+The SIIM-ISIC 2020 training data has been downloaded to Texas A\&M's Grace cluster and audited (Section~\ref{sec:dataset}). All 33{,}126 images are present, and the class balance, patient counts, and diagnosis breakdown have been confirmed. Table~\ref{tab:status} summarizes what is complete and what remains.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Task & Status \\
+\midrule
+Data download and storage on Grace & Done \\
+Dataset audit (labels, patients, diagnoses) & Done \\
+Patient-grouped, stratified train/validation/test split & Planned \\
+LibAUC installation and API check & Planned \\
+Cross-entropy pretraining (shared checkpoint) & Planned \\
+BCE, BCE + sampler, and LibAUC runs (3 seeds each) & Planned \\
+Evaluation and patient-level bootstrap & Planned \\
+\bottomrule
+\end{tabular}
+\caption{Project status.}
+\label{tab:status}
+\end{table}
+
+\paragraph{Next steps.}
+Work will proceed in the order of Table~\ref{tab:status}. First, the split will be generated and saved, and its per-split image, melanoma, and patient counts checked. Next, the cross-entropy checkpoint will be trained and selected on validation AUROC. The three conditions will then be tuned under equal budgets and trained with three seeds each. Finally, all runs will be evaluated on the test set as described in Section~\ref{sec:method}.
+
+\paragraph{Limitations.}
+This study uses a single dataset, so its conclusions may not transfer to other imaging settings. About 82\% of images have an ``unknown'' diagnosis and many benign labels are not biopsy-confirmed, so some labels may be wrong. The test set contains only about 90 melanomas, which limits how small a difference can be detected, and results come from one fixed split and three seeds. Images are downsampled to $224 \times 224$, which may remove fine detail. The study compares training methods and makes no clinical claims.
+
+\paragraph{Possible extensions.}
+If AUC-oriented training helps, a natural follow-up is to target the low-false-positive region directly with a partial-AUC loss, or precision at the top of the ranking with an AUPRC loss such as SOAP, both available in LibAUC. A second imbalanced dataset (e.g., RSNA screening mammography) would test whether the findings generalize.
+
+\section*{Acknowledgments}
+The author used Claude (Anthropic) to help explain technical concepts, draft and edit portions of the text, and format the LaTeX document. All content was reviewed, revised, and verified by the author, who takes full responsibility for it.
+
+\begin{thebibliography}{7}
+
+\bibitem{acs_melanoma}
+American Cancer Society.
+\newblock Key statistics for melanoma skin cancer.
+\newblock \url{https://www.cancer.org/cancer/types/melanoma-skin-cancer/about/key-statistics.html}.
+\newblock Accessed November 2026.
+
+\bibitem{esteva2017dermatologist}
+Andre Esteva, Brett Kuprel, Roberto~A. Novoa, Justin Ko, Susan~M. Swetter,
+  Helen~M. Blau, and Sebastian Thrun.
+\newblock Dermatologist-level classification of skin cancer with deep neural
+  networks.
+\newblock {\em Nature}, 542(7639):115--118, 2017.
+
+\bibitem{huang2017densely}
+Gao Huang, Zhuang Liu, Laurens van~der Maaten, and Kilian~Q. Weinberger.
+\newblock Densely connected convolutional networks.
+\newblock In {\em Proceedings of the IEEE Conference on Computer Vision and
+  Pattern Recognition (CVPR)}, pages 4700--4708, 2017.
+
+\bibitem{rotemberg2021patient}
+Veronica Rotemberg, Nicholas Kurtansky, Brigid Betz-Stablein, et~al.
+\newblock A patient-centric dataset of images and metadata for identifying
+  melanomas using clinical context.
+\newblock {\em Scientific Data}, 8(1):34, 2021.
+
+\bibitem{siim_isic_2020}
+SIIM-ISIC Melanoma Classification.
+\newblock Kaggle competition, 2020.
+\newblock \url{https://www.kaggle.com/c/siim-isic-melanoma-classification}.
+
+\bibitem{yuan2021large}
+Zhuoning Yuan, Yan Yan, Milan Sonka, and Tianbao Yang.
+\newblock Large-scale robust deep {AUC} maximization: A new surrogate loss and
+  empirical studies on medical image classification.
+\newblock In {\em Proceedings of the IEEE/CVF International Conference on
+  Computer Vision (ICCV)}, pages 3040--3049, 2021.
+
+\bibitem{yuan2023libauc}
+Zhuoning Yuan, Dixian Zhu, Zi-Hao Qiu, Gang Li, Xuanhui Wang, and Tianbao Yang.
+\newblock {LibAUC}: A deep learning library for {X}-risk optimization.
+\newblock In {\em Proceedings of the 29th ACM SIGKDD Conference on Knowledge
+  Discovery and Data Mining (KDD)}, pages 5487--5499, 2023.
+
+\end{thebibliography}
+
+
+\end{document}

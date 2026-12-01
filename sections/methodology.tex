@@ -1,0 +1,47 @@
+% Requires: booktabs, natbib (\citep)
+\section{Proposed Methodology}
+\label{sec:method}
+
+\paragraph{Data split.}
+Labels for the official Kaggle test set are not public, so all experiments use the 33{,}126 labeled training images. These are divided into training, validation, and test sets (approximately 70/15/15) at the \emph{patient} level, so that no patient's images appear in more than one set. Every patient contributes at least two images, so an image-level split would let patient-specific appearance leak from training into evaluation. Because labels are assigned per image and nearly all melanoma patients also have benign images, the split is additionally stratified by image label (\texttt{StratifiedGroupKFold} grouped on \texttt{patient\_id}) so that each set keeps the roughly 1.8\% melanoma rate. The split is generated once with a fixed seed, saved to disk, and reused by every method. Image, melanoma, and patient counts are reported for each split.
+
+\paragraph{Model and preprocessing.}
+All conditions use DenseNet121 \citep{huang2017densely} initialized with ImageNet weights, with the classifier replaced by a single output that scores how likely a lesion is to be melanoma. Images are resized to $224 \times 224$ and normalized, and training uses the same random flips, rotations, and color jitter in every condition.
+
+\paragraph{Baseline: cross-entropy training.}
+The baseline is trained with binary cross-entropy (BCE) using the Adam optimizer. BCE scores each image independently. When 98\% of images are benign, most of the training signal comes from easy benign cases, and the rare melanomas contribute little to each update.
+
+\paragraph{AUC-oriented training with LibAUC.}
+LibAUC \citep{yuan2023libauc} provides loss functions and optimizers that target ranking metrics directly. This study uses the AUC-margin (AUCM) loss \citep{yuan2021large}. Instead of scoring each image separately, AUCM pushes the scores of melanoma images above those of benign images by a margin. This is a trainable substitute for AUROC, the probability that a randomly chosen melanoma outranks a randomly chosen benign lesion. AUCM is optimized with PESG, an optimizer designed for its min--max form. Following \citet{yuan2021large}, AUCM training fine-tunes a network first trained with cross-entropy, rather than starting from ImageNet weights alone.
+
+\paragraph{Batch composition.}
+At a 1.76\% melanoma rate, a random batch of 32 images contains fewer than one melanoma on average, and many batches contain none. A pairwise AUC loss cannot be computed on those batches. LibAUC's \texttt{DualSampler} therefore guarantees that a fixed fraction $r$ of each batch is melanoma, drawn by oversampling the positive class. Oversampling changes what the model sees, so any gain could come from the sampler rather than the loss. To separate these effects, BCE is also trained with the same sampler (Table~\ref{tab:conditions}).
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & BCE & BCE + sampler & LibAUC \\
+\midrule
+Loss & BCE & BCE & AUCM \\
+Optimizer & Adam & Adam & PESG \\
+Batch sampling & random & \texttt{DualSampler} ($r$) & \texttt{DualSampler} ($r$) \\
+Initialization & \multicolumn{3}{c}{shared CE-pretrained DenseNet121 checkpoint} \\
+Input, augmentation & \multicolumn{3}{c}{identical} \\
+Training length & \multicolumn{3}{c}{same number of iterations} \\
+Seeds & \multicolumn{3}{c}{3 per condition (same data split)} \\
+\bottomrule
+\end{tabular}
+\caption{Experimental conditions. Only the loss, optimizer, and batch sampling differ.}
+\label{tab:conditions}
+\end{table}
+
+\paragraph{Controls.}
+All three conditions start from the same cross-entropy-pretrained checkpoint and train for the same number of iterations (iterations, not epochs, since oversampling changes the length of an epoch). For the same reason, schedules usually set in epochs, such as PESG's learning-rate decay and reference-point updates, are set in iterations. Each method receives the same hyperparameter tuning budget on the validation set. Each condition is run with three training seeds on the fixed split, and results are reported as mean $\pm$ standard deviation.
+
+\paragraph{Evaluation.}
+For each run, the checkpoint with the highest validation AUROC is selected, and the test set is evaluated once. The primary metrics are AUROC and AUPRC. AUPRC is included because its random baseline equals the melanoma prevalence (about 0.018), which makes it more sensitive to false positives among the many benign cases. Sensitivity, specificity, precision, and F1 are reported at a threshold chosen on the validation set, along with partial AUROC for false-positive rates up to 0.1. The test set contains only about 90 melanomas, so 95\% confidence intervals are estimated by bootstrap resampling of \emph{patients}. Before any training, the success criterion is fixed: LibAUC counts as an improvement only if its mean test AUROC exceeds both BCE conditions without a loss in AUPRC. Differences that fall within the confidence intervals are reported as inconclusive.
+
+\paragraph{Implementation.}
+Experiments are implemented in PyTorch with LibAUC [version] and run on Texas A\&M's Grace HPRC cluster using Slurm batch jobs.

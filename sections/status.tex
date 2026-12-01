@@ -1,0 +1,35 @@
+% Requires: booktabs, float (for [H])
+\section{Current Status and Next Steps}
+\label{sec:status}
+
+\paragraph{Progress.}
+The SIIM-ISIC 2020 training data has been downloaded to Texas A\&M's Grace cluster and audited (Section~\ref{sec:dataset}). All 33{,}126 images are present, and the class balance, patient counts, and diagnosis breakdown have been confirmed. Table~\ref{tab:status} summarizes what is complete and what remains.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Task & Status \\
+\midrule
+Data download and storage on Grace & Done \\
+Dataset audit (labels, patients, diagnoses) & Done \\
+Patient-grouped, stratified train/validation/test split & [Planned / Done] \\
+LibAUC installation and API check & Planned \\
+Cross-entropy pretraining (shared checkpoint) & Planned \\
+BCE, BCE + sampler, and LibAUC runs (3 seeds each) & Planned \\
+Evaluation and patient-level bootstrap & Planned \\
+\bottomrule
+\end{tabular}
+\caption{Project status.}
+\label{tab:status}
+\end{table}
+
+\paragraph{Next steps.}
+Work will proceed in the order of Table~\ref{tab:status}. First, the split will be generated and saved, and its per-split image, melanoma, and patient counts checked. Next, the cross-entropy checkpoint will be trained and selected on validation AUROC. The three conditions will then be tuned under equal budgets and trained with three seeds each. Finally, all runs will be evaluated on the test set as described in Section~\ref{sec:method}. [Optional: add target dates for each step.]
+
+\paragraph{Limitations.}
+This study uses a single dataset, so its conclusions may not transfer to other imaging settings. About 82\% of images have an ``unknown'' diagnosis and many benign labels are not biopsy-confirmed, so some labels may be wrong. The test set contains only about 90 melanomas, which limits how small a difference can be detected, and results come from one fixed split and three seeds. Images are downsampled to $224 \times 224$, which may remove fine detail. The study compares training methods and makes no clinical claims.
+
+\paragraph{Possible extensions.}
+If AUC-oriented training helps, a natural follow-up is to target the low-false-positive region directly with a partial-AUC loss, or precision at the top of the ranking with an AUPRC loss such as SOAP, both available in LibAUC. A second imbalanced dataset (e.g., RSNA screening mammography) would test whether the findings generalize.

@@ -17,7 +17,17 @@
   - *Beyond Cross-Entropy: AUC Maximization for Benign vs. Malignant Skin Lesion Classification* (save for the thesis, since "Beyond" implies a result)
 - Put "LibAUC" in the abstract rather than the title. The library is the tool; the research idea is AUC maximization.
 
-### Structure (3–5 pages)
+### ✅ FINAL structure (decided 2026-11-10; replaces the 7-section plan below)
+1. **Introduction** (done). It also covers the background: accuracy is misleading, BCE's weakness, AUROC vs. AUPRC, and why AUROC can't be trained directly. **No separate Background section.**
+2. **Dataset** (done)
+3. **Methodology** (done, `sections/methodology.tex`)
+4. **Current Status and Next Steps:** a done/planned table and the experiment plan. Limitations can go inside this section, or in a short separate section 5 (undecided).
+5. **References**
+
+- Fix the roadmap sentence at the end of the intro so it matches. It currently says "Section 2 reviews the relevant evaluation metrics."
+- Small intro fixes: use blank lines between paragraphs instead of `\\`; change "datasets are severely imbalanced" to "are often severely imbalanced"; explain that AUROC changes in discrete jumps (no smooth gradient); fill the `[citation]` placeholders.
+
+### Original structure (superseded)
 
 1. **Introduction and Research Question (~½ page)**
    Introduces the problem of detecting rare malignant cases in imbalanced medical image data. States the main question: does AUC-optimized training with LibAUC outperform standard binary cross-entropy for melanoma detection?
@@ -36,6 +46,16 @@
    - **Metrics:** AUROC and AUPRC as primary; sensitivity, specificity, precision, and F1 at a threshold **chosen on validation**.
    - **Seeds and success criteria:** e.g., mean ± SD over 3–5 seeds. Define what counts as "better" before running.
    - Include an experiment-conditions table.
+   - **Drafted 2026-11-10** in `sections/methodology.tex` (~1 page). Subsections:
+     1. **Data split:** 70/15/15, grouped by patient and stratified by image label; saved once and reused by every method.
+     2. **Model and preprocessing:** DenseNet121 with ImageNet weights, 224×224 inputs, same augmentations for all.
+     3. **Baseline:** BCE + Adam.
+     4. **LibAUC:** AUCMLoss + PESG, fine-tuned from a CE-pretrained checkpoint.
+     5. **Batch composition:** DualSampler with a fixed melanoma fraction *r*. Includes a **BCE + sampler** condition so a gain can't be explained by oversampling alone.
+     6. **Controls:** shared CE checkpoint, same number of iterations (not epochs), same tuning budget, 3 seeds on a fixed split.
+     7. **Evaluation:** select checkpoints by validation AUROC, test once. AUROC and AUPRC primary; threshold metrics and pAUC (FPR ≤ 0.1) secondary; patient-level bootstrap CIs; success criterion stated in advance.
+     8. **Implementation:** PyTorch, LibAUC version, Grace.
+   - Still to fill in: the value of *r* and batch size, LibAUC version, and the BibTeX entries.
 
 5. **Current Status and Feasibility (~¼–½ page)**
    Done-vs-planned table (data access, audit, split, baseline, LibAUC run). Mention the TAMU Grace HPRC setup in one line; the download troubles don't belong in the report.
@@ -56,6 +76,22 @@ Tables: class distribution (Section 3), experiment conditions (Section 4), statu
 ---
 
 ## Part 2 — Dataset Framing
+
+### Verified dataset audit (Grace, 2026-11-09)
+| Item | Value |
+|---|---|
+| Training images | 33,126 (all present as JPEG and DICOM) |
+| Benign / malignant | 32,542 (98.24%) / 584 (1.76%) |
+| Unique patients | 2,056 |
+| Images per patient | mean 16.1, median 12, min 2, max 115 |
+| Patients with ≥1 melanoma | 428 (109 with more than one) |
+| Melanoma patients who also have benign images | 427 of 428 |
+
+Diagnosis: unknown 27,124 (81.88%), nevus 5,193 (15.68%), melanoma 584 (1.76%), seborrheic keratosis 135, lentigo NOS 44, lichenoid keratosis 37, solar lentigo 7, café-au-lait macule 1, atypical melanocytic proliferation 1.
+
+- Every patient has at least 2 images, so leakage risk applies to the whole dataset.
+- Almost every melanoma patient also has benign images, so labels are per image, not per patient. Stratification is needed in addition to grouping.
+- About 82% of diagnoses are "unknown", which supports using "skin lesion" and the label-noise concern for pAUC.
 
 ### "Tumors" vs. "skin lesions"
 - Melanoma **is** a malignant tumor; most benign cases are nevi (moles), which **are** benign tumors. So "tumors" isn't wrong.
@@ -279,9 +315,10 @@ These are **ranking metrics for recommendation and search** (e.g., LibAUC's `mov
 ---
 
 ## ⚠️ To-Do / Verify
-- [ ] Confirm dataset counts on Grace: `train.csv` row count, `target` value counts, number of unique `patient_id`s, `diagnosis` breakdown.
-- [ ] Confirm the full image download and extraction finished.
+- [x] Confirm dataset counts on Grace (verified 2026-11-09, see "Verified dataset audit" below).
+- [x] Confirm the full image download and extraction finished (33,126 JPEGs in `jpeg/train`, 33,126 DICOMs in `train/`).
 - [ ] Check which melanoma dataset the ICCV 2021 paper and `melanoma.py` / notebook 08 use.
 - [ ] Check the installed LibAUC version's API for `AUCMLoss`, `PESG`, and `DualSampler`.
 - [ ] Tell Prof. Yang about the wording change; optionally email ugr@tamu.edu.
 - [ ] Update the "Current Status" section of the report before sending the outline.
+- [ ] **Go through the whole Methodology (`sections/methodology.tex`) until I fully understand every part.** Started 2026-11-10 and covered: what the baseline is for, Adam, AUCM's three goals, why batch averages get biased, the helper variables *a*, *b*, *α*, and PESG. On 2026-11-11 also covered: Adam's equations (momentum, per-weight step size, bias correction), PESG's referee going uphill (α settles at the shortfall), the gap and spread forces, the anchor, DualSampler and *r*, splitting by patient, and the controls (shared checkpoint, iterations vs. epochs, tuning budget, seeds). Added a sentence saying PESG's decay and anchor schedule is set in iterations. Open items: say whether the BCE pretraining stage or `imratio = r` matters for the report; set the tuning budget. Still to review: the evaluation (validation-chosen threshold, pAUC, patient bootstrap CIs, success criterion). Goal: be able to explain any sentence if Prof. Yang asks.
