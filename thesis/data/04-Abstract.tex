@@ -1,0 +1,15 @@
+% CONTENT for section (8) of the template's data/04-Abstract.tex. Keep the
+% template's header block; replace only the sample text. Template rules: 250-500
+% words, stand-alone, no citations/images/complex equations, every paragraph
+% starts with \indent \indent.
+% Draft 2026-12-01, current to what has been done.
+% TODO: update the results sentences once multiple seeds are run, and the last
+% paragraph once the novel direction is chosen.
+
+\indent \indent Binary classifiers are usually trained with cross-entropy and judged by accuracy, but under severe class imbalance accuracy is misleading. In the SIIM-ISIC 2020 melanoma dataset, only 1.76\% of skin lesions are malignant, so a model that labels every lesion benign is about 98\% accurate while detecting no cancers. Ranking metrics such as the area under the ROC curve (AUROC) and the area under the precision--recall curve (AUPRC) are better suited to this setting, and the LibAUC library makes it possible to train a deep network on a surrogate for AUROC directly.
+
+\indent \indent This thesis studies whether AUC-oriented training improves melanoma detection over standard binary cross-entropy (BCE) training, and whether any gain comes from the loss itself or from oversampling melanoma images. Using a patient-level split that prevents data leakage, a DenseNet121 network is fine-tuned from a shared cross-entropy checkpoint under three conditions with equal training and tuning budgets: BCE, BCE with LibAUC's oversampling sampler, and the AUC-margin (AUCM) loss with the PESG optimizer. Models are evaluated on a held-out test set with AUROC, AUPRC, and partial AUROC, using patient-level bootstrap confidence intervals and paired comparisons.
+
+\indent \indent In initial experiments, all three conditions reached a test AUROC of about 0.92 to 0.93, with no statistically detectable difference between them. Heavy oversampling of the 408 training melanomas caused overfitting, and a control condition showed that this was driven by the sampler rather than by the AUC loss.
+
+\indent \indent Building on these baselines, the thesis will contribute a novel component: either partial-AUC training that is robust to mislabeled benign lesions, or a patient-aware AUC metric and loss that compares each lesion with the same patient's other lesions.

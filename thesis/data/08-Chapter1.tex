@@ -1,0 +1,51 @@
+% THIS LINE PUTS "1. INTRODUCTION" AT THE TOP OF THE PAGE, BOLD-FACED AND 14-PT (REQUIRED PAGE - DO NOT REMOVE)
+\chapter{INTRODUCTION}
+\label{ch:intro}
+% Draft 2026-12-01, adapted from the preliminary report's introduction, in the
+% template's format (\indent\indent paragraphs, \vspace{-0.4em} around \section).
+% TODO: revise in your own voice.
+% TODO: rough draft without equations. Add the math to Sections 1.2-1.4 later
+% (BCE, AUROC as pairs, AUPRC, pAUC, why AUROC has no gradient, the square
+% surrogate and its decomposition, the AUCM min-max form, stochastic updates,
+% PESG). Plan and LaTeX: thesis_math_plan.md.
+
+\indent\indent Machine learning models for medical screening are often trained and evaluated in ways that do not match the problem they are meant to solve. This chapter introduces the problem of detecting melanoma in severely imbalanced data, explains why standard training and evaluation fall short, and states the questions and contributions of this thesis.
+
+\vspace{-0.4em}
+\section{Melanoma and Class Imbalance}
+\vspace{-0.4em}
+
+\indent\indent Melanoma is a serious form of skin cancer: in the United States alone, about 112{,}000 new cases and 8{,}510 deaths are expected in 2026 \cite{acs_melanoma}. Machine learning models trained on dermoscopic images have shown promise for screening skin lesions \cite{esteva2017dermatologist}, but they face a fundamental obstacle: clinical datasets are often severely imbalanced. In the SIIM-ISIC 2020 melanoma dataset, only about 1.8\% of lesions are malignant \cite{rotemberg2021patient}. Under such imbalance, accuracy becomes misleading: a model that labels every lesion benign would be roughly 98\% accurate while detecting no cancers at all.
+
+\vspace{-0.4em}
+\section{Why Accuracy and Cross-Entropy Fall Short}
+\vspace{-0.4em}
+
+\indent\indent This imbalance also exposes a weakness in how models are typically trained. The standard objective, binary cross-entropy (BCE), scores each example independently, so its loss is dominated by the abundant benign cases rather than by the rare malignant ones that matter most. A model can therefore reach a low training loss by becoming very confident about easy benign lesions while still ranking many melanomas below benign lesions.
+
+\vspace{-0.4em}
+\section{Ranking Metrics: AUROC, AUPRC, and Partial AUC}
+\vspace{-0.4em}
+
+\indent\indent Metrics based on ranking are better suited to this setting. A classifier outputs a score for each lesion, and a decision threshold turns that score into a prediction; ranking metrics summarize performance across all thresholds. The area under the ROC curve (AUROC) equals the probability that a randomly chosen melanoma is scored higher than a randomly chosen benign lesion, so it is unaffected by how rare melanoma is: 0.5 corresponds to random ranking and 1.0 to perfect ranking.
+
+\indent\indent The area under the precision--recall curve (AUPRC) instead reflects how reliably the highest-scored lesions are truly malignant. Its random baseline equals the prevalence (about 0.018 here), which makes it sensitive to the large number of false positives that a small false-positive rate produces when benign lesions outnumber melanomas more than fifty to one. Finally, a screening tool can only operate at low false-positive rates, so partial AUROC, which restricts AUROC to false-positive rates up to a chosen limit such as 0.1, focuses on the part of the ROC curve that matters in practice.
+
+\vspace{-0.4em}
+\section{Deep AUC Maximization and LibAUC}
+\vspace{-0.4em}
+
+\indent\indent This creates a mismatch: models are evaluated with AUC-based metrics but trained with BCE. AUROC cannot be optimized directly with standard gradient-based training. It depends only on the relative ordering of predictions, so a small change to the model's scores usually leaves the ordering, and therefore AUROC, unchanged; AUROC changes only in discrete jumps and provides no useful gradient. It is also defined over every malignant--benign pair, about 19 million pairs for this dataset. Deep AUC maximization addresses this by optimizing differentiable surrogate losses for AUROC with efficient stochastic algorithms \cite{yuan2021large}, and the LibAUC library provides these losses, optimizers, and data samplers for deep learning \cite{yuan2023libauc}.
+
+\vspace{-0.4em}
+\section{Research Questions and Contributions}
+\vspace{-0.4em}
+
+\indent\indent This thesis asks whether directly optimizing an AUC-based objective with LibAUC improves malignant-lesion detection compared with conventional BCE training, and whether any improvement comes from the loss itself or from the oversampling of melanoma images that AUC training typically uses. Its contributions are:
+\begin{itemize}
+  \item a controlled comparison of BCE, BCE with oversampling, and AUC-margin training that share a starting checkpoint, training length, and tuning budget, so that the effect of the loss can be separated from the effect of oversampling;
+  \item an evaluation protocol based on a patient-level data split and patient-level bootstrap confidence intervals, which avoids inflated results from data leakage and reports how much of each difference could be due to chance; and
+  \item a novel component, described in Section~\ref{sec:novel}. % TODO: replace with the chosen direction after meeting with Dr. Yang.
+\end{itemize}
+
+\indent\indent Chapter~\ref{ch:related} reviews related work, Chapter~\ref{ch:data} describes the dataset and data split, Chapter~\ref{ch:methods} presents the methods, Chapter~\ref{ch:results} reports the results, Chapter~\ref{ch:proposed} presents the proposed method, and Chapter~\ref{ch:conclusion} concludes. % TODO: update this roadmap if chapters change.

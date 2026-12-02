@@ -1,0 +1,60 @@
+\chapter{DATA}
+\label{ch:data}
+% Draft 2026-12-01, adapted from the preliminary report's Dataset section and
+% experiment_notes.md Part 3. TODO: revise in your own voice.
+
+\vspace{-0.4em}
+\section{The SIIM-ISIC 2020 Dataset}
+\vspace{-0.4em}
+
+\indent\indent This study uses the SIIM-ISIC 2020 Melanoma Classification dataset, released through Kaggle~\cite{siim_isic_2020, rotemberg2021patient}. Each image is a dermoscopic photograph of a single skin lesion, accompanied by metadata including a patient identifier, sex, approximate age, anatomical site of the lesion, a detailed diagnosis (training set only), and a binary target indicating whether the lesion is malignant (melanoma) or benign.
+
+\indent\indent The dataset is severely imbalanced: of the 33{,}126 training images, only 584 (1.76\%) are malignant (Table~\ref{tab:class_dist}). Under this imbalance, a model that labels every lesion benign achieves 98.24\% accuracy while detecting no melanomas, so accuracy is not a meaningful measure of performance. This makes the dataset well suited to testing AUC-oriented training, which optimizes how well the model ranks malignant lesions above benign ones rather than how many images it labels correctly. Melanoma detection also has direct clinical relevance, since missed melanomas carry serious consequences.
+
+\begin{table}[h]
+\centering
+\caption{Class distribution of the SIIM-ISIC 2020 training set.}
+\label{tab:class_dist}
+\begin{tabular}{|l|r|r|}
+\hline
+Class & Images & Percent \\
+\hline
+Benign & 32{,}542 & 98.24\% \\
+Malignant & 584 & 1.76\% \\
+\hline
+Total & 33{,}126 & 100\% \\
+\hline
+\end{tabular}
+\end{table}
+
+\indent\indent Most benign images (81.9\% of the dataset) carry a diagnosis of ``unknown,'' and nevi (15.7\%) make up most of the remainder; the other diagnoses, such as seborrheic keratosis and lentigo, each account for less than 0.5\%. Many benign labels are therefore not tied to a specific confirmed diagnosis, which is relevant to how reliable the benign labels are. This study uses only the binary benign/malignant target.
+
+\vspace{-0.4em}
+\section{Patient-Level Data Leakage}
+\vspace{-0.4em}
+
+\indent\indent Because labels for Kaggle's official test set are not public, all training, validation, and test data are drawn from the labeled training set. The dataset contains 33{,}126 images from 2{,}056 patients, and every patient contributes at least two images (median 12, maximum 115). If images were split at random, images from the same patient could appear in both the training and test sets. Images from one patient share features unrelated to malignancy, such as skin tone, imaging conditions, and in some cases the same lesion photographed more than once. A model could exploit these features to recognize the patient rather than the disease, inflating test performance. To prevent this leakage, the data are split at the patient level, so that every patient appears in only one of the training, validation, or test sets.
+
+\vspace{-0.4em}
+\section{Train, Validation, and Test Split}
+\vspace{-0.4em}
+
+\indent\indent Grouping by patient alone does not balance the classes, because labels are assigned per image rather than per patient: the 584 melanomas come from only 428 patients, and 427 of those patients also have benign images. A purely patient-grouped split could therefore leave the sets with very different numbers of melanomas. The split is therefore also stratified by label, using scikit-learn's \texttt{StratifiedGroupKFold} grouped on the patient identifier. The data are divided into 20 folds of about 5\% each, every fold keeping whole patients together and approximately the same melanoma rate; 14 folds form the training set, 3 the validation set, and 3 the test set. Folds are not exactly equal in size because patients cannot be divided. The split is generated once with a fixed seed, saved, and reused by every method, and a check confirms that no patient appears in more than one set. Table~\ref{tab:split} shows the result.
+
+\begin{table}[h]
+\centering
+\caption{Patient-level, label-stratified data split.}
+\label{tab:split}
+\begin{tabular}{|l|r|r|r|r|r|}
+\hline
+Split & Images & Melanomas & Patients & \% of images & Melanoma rate \\
+\hline
+Train & 23{,}190 & 408 & 1{,}440 & 70.0\% & 1.76\% \\
+Validation & 4{,}969 & 87 & 309 & 15.0\% & 1.75\% \\
+Test & 4{,}967 & 89 & 307 & 15.0\% & 1.79\% \\
+\hline
+Total & 33{,}126 & 584 & 2{,}056 & 100\% & 1.76\% \\
+\hline
+\end{tabular}
+\end{table}
+% TODO: if switching to 5-fold cross-validation in spring, update this section.

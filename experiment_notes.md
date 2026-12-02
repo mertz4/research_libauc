@@ -1,6 +1,6 @@
 # Experiment Notes
 
-**Start here:** Part 15 is the report handoff. Results are in Part 13; concepts are explained in Part 14; the spring plan is in Part 12; Prof. Yang's feedback, the backup thesis idea, files, and the Grace how-to are in Part 16.
+**Start here:** Part 15 is the report handoff. Results are in Part 13; concepts are explained in Part 14; the spring plan is in Part 12 (cross-validation details and why an earlier checkpoint in Part 17); how AUCM works, with the derivation, in Part 18; Prof. Yang's feedback, the backup thesis idea, files, and the Grace how-to are in Part 16.
 
 ## Part 1 — Image Pipeline
 
@@ -471,3 +471,86 @@ Report phrasing: "validation AUROC was used for selection; we report test AUROC.
 - **Logs:** `#SBATCH --output=name_%j.out` (`%j` = job ID; arrays use `name_%A_%a.out`). `cat name_*.out` / `tail -5 name_*.out` (`*` = any job ID). Summaries: `grep -H "best val AUROC" tune_*.out`.
 - **Compute nodes may lack internet:** install packages and pre-download weights on the login node.
 - Re-uploading a script while a job runs is safe (the job already loaded the old version).
+
+---
+
+## Part 17 — Cross-Validation, Earlier Checkpoint, and Local Minima (2026-12-01)
+
+### Cross-validation (planned option)
+- Split the patients into 5 groups (still patient-grouped and stratified). Run the experiment 5 times; each round, one group is the test set and the rest are training (with part held out as validation).
+- All 584 melanomas get tested (~117 per round) instead of 89 → tighter confidence ranges; the final result averages 5 rounds, so one lucky/unlucky split can't decide it.
+- **A brand-new model is trained every round** (no memory of earlier rounds); each model is only tested on patients it never trained on → no leakage, even though a patient is in training in other rounds.
+- ⚠️ **Catch specific to this setup: the CE starting checkpoint must also be retrained in every round.** The current `runs/ce_pretrain/best.pt` was trained on the current training set, which includes patients who would be test patients in some rounds. Reusing it = leakage. Each round needs its own pretraining → fine-tuning → testing (~5× the training; pretraining took ~10 min on an A100).
+
+### Why an earlier checkpoint
+- Training = walking downhill toward the best model. CE pretraining already reached the bottom (val peak at iter 1800), so fine-tuning had nowhere to go: each method took a few steps, validation got worse, and the kept checkpoint (iter 100–200) was basically the starting model. All three "results" were the same model, barely touched → ties.
+- From a partly trained checkpoint (e.g., iter ~600), each method does real learning, and each loss pulls the model its own way (BCE: get each image's label right; AUCM: push melanoma scores above benign scores). The final models then reflect each method's influence.
+- Not from scratch: AUCM from ImageNet collapsed (0.45 in the smoke test). Partway down is the compromise.
+
+### Small test set, in plain terms
+- BCE's test AUROC 0.928 could have been ~0.90–0.95 with a different group of test patients (that's the ±0.02 wobble). The gaps between methods (0.002–0.006) are much smaller than the wobble → can't tell real differences from luck → "inconclusive." More test melanomas (cross-validation) shrink the wobble.
+
+### Is the model stuck in a local minimum? Probably not.
+- A stuck model would stop improving on the training data. Instead, training loss kept dropping (AUCM 0.05 → 0.003) while validation got worse → **overfitting** (memorizing training images), not being stuck.
+- With large modern networks, bad local minima are rarely the main problem; overfitting and noise usually matter more.
+- Attention (transformers) solved a different problem: remembering earlier parts of long sequences. Things that help avoid getting stuck: mini-batch randomness, momentum/Adam, shortcut connections (DenseNet's dense connections, already in this model).
+
+---
+
+## Part 18 — How AUCM Works: Pairwise Loss, the Derivation, and PESG (2026-12-01)
+
+### Pointwise vs. pairwise loss
+- **Pointwise (BCE):** grade each image alone ("is this score near its label, 1 or 0?"). With 98% benign, 98% of the grades are about benign images, so melanomas barely affect the loss.
+- **Pairwise (AUCM):** grade melanoma–benign pairs ("is the melanoma scored higher?"). Only the order matters.
+- **Why pairs here:** (1) AUROC *is* the fraction of correctly ordered pairs, so train on what you're judged by. A model can have "wrong" absolute scores but a perfect order (melanoma 0.30, benign 0.05 and 0.02: BCE penalizes it heavily, AUROC = 1.0). (2) Every pair contains exactly one melanoma, so melanomas appear in 100% of the grades; imbalance is handled automatically.
+- **The catch:** 408 × 22,782 ≈ 9 million training pairs (19 million in the full dataset), too many per step.
+
+### Two separate problems, two separate fixes
+| Problem | Fix |
+|---|---|
+| AUROC has no slope (it counts right/wrong pairs: nudging a score usually changes nothing, then it jumps) | swap in a smooth penalty: the squared shortfall D² |
+| Millions of pairs (too slow) | the rewrite below: same loss from class averages only ("skip the pairs") |
+- The slow "average D² over all pairs" version is already differentiable; the rewrite makes it **fast** and lets it be estimated from one batch.
+
+### Why squared
+1. Makes every shortfall positive (no cancelling).
+2. Accentuates big mistakes (0.1 → 0.01, 0.5 → 0.25, 0.9 → 0.81).
+3. Smooth everywhere (no corner like |x|).
+4. **Most important:** only squares split as avg(X²) = avg(X)² + spread(X), which is what allows skipping the pairs.
+- Downside: the plain square also punishes correctly ranked pairs and overreacts to outliers/noisy labels. AUC-**Margin** (Yuan et al., "*Robust* Deep AUC Maximization") only penalizes the gap when it falls short.
+
+### The derivation
+**Setup:** P = melanoma score, N = benign score, m = margin. Per pair, D = m − (P − N). Pairwise loss = avg(D²) over all pairs.
+
+"Every pair" = pick a melanoma and a benign lesion at random, **independently**: with 2 melanomas and 4 benign, each of the 2 × 4 = 8 pairs has chance 1/2 × 1/4 = 1/8. This needs the **complete grid** (every melanoma paired with every benign lesion).
+
+**Fact:** for any numbers X, avg(X²) = avg(X)² + spread(X). (X = {1, 3}: avg(X²) = 5; avg(X)² = 4; spread = 1; 4 + 1 = 5.)
+
+1. Apply the fact to D: `avg(D²) = avg(D)² + spread(D)`
+2. **Average of D:** averages split across sums; m is constant; in the full grid each melanoma (and each benign lesion) appears equally often, so the average over pairs = the class average:
+   `avg(D) = m − avg(P) + avg(N) = m − (avg(P) − avg(N))` → the **gap shortfall**
+3. **Spread of D:** a constant doesn't change spread; P and N are independent, so their spreads add:
+   `spread(D) = spread(P − N) = spread(P) + spread(N)`
+4. **Substitute:**
+```
+avg(D²) = (m − (avg(P) − avg(N)))²  +  spread(P)  +  spread(N)
+           └─ gap shortfall² ─┘        └ mel ┘      └ benign ┘
+```
+
+**Check** (P = 0.4, 0.6; N = 0.1, 0.2, 0.2, 0.3; m = 1):
+- D for all 8 pairs: 0.7, 0.8, 0.8, 0.9 (M = 0.4) and 0.5, 0.6, 0.6, 0.7 (M = 0.6). avg(D) = 5.6 / 8 = 0.70 = 1 − (0.5 − 0.2) ✓
+- avg(D²) = (0.49 + 0.64 + 0.64 + 0.81 + 0.25 + 0.36 + 0.36 + 0.49) / 8 = 4.04 / 8 = **0.505**
+- Formula: 0.70² + 0.010 + 0.005 = **0.505** ✓
+
+### From the formula to AUCM's helpers
+- **Spread → a and b:** spread(P) is the smallest value of avg((P − a)²) over all a, reached when a = the average. So AUCM *learns* a (and b for benign) by minimizing, instead of using a noisy batch average; a and b settle at the class averages.
+- **Gap² → α:** for any x, the largest value of 2αx − α² is x², reached at α = x. So AUCM writes the squared gap shortfall as "maximize over α": the referee going uphill, settling at the shortfall.
+
+### What "stochastic algorithm" means
+- Training repeats: new weights = old weights − (learning rate × gradient).
+- **Full gradient descent:** gradient from all 23,190 images each step (exact, very expensive). **Stochastic:** from one random batch of 64 (~362× cheaper, a noisy estimate that's right on average). Like a poll: a random sample is slightly off but right on average and cheap to repeat. 4,000 steps × 64 ≈ 11 passes; full gradient descent would get only 11 steps for the same work. The noise also helps avoid shallow dips.
+- SGD, Adam, and PESG are all stochastic algorithms (rules for updating from one batch).
+- **Why AUCM needs PESG specifically:** (1) min–max: weights, a, b go downhill while α goes uphill; Adam can't do that. (2) AUCM's goals are about whole-class averages, and naive batch averages can be off in a consistent direction (not just randomly); learning a, b, α across batches fixes that, so noisy batches still add up to the right answer.
+
+### The whole chain
+AUROC is about pairs → want a pairwise loss → millions of pairs → the squared pairwise loss = gap² + spreads (needs only averages) → a, b, α turn it into a min–max form → PESG optimizes it one batch at a time.
